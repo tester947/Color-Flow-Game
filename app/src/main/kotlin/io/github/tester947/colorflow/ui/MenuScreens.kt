@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -114,7 +115,7 @@ fun HomeScreen(
 fun DailyScreen(state: PlayerUiState, today: LocalDate, onBack: () -> Unit, onPlay: (Long) -> Unit) {
     var monthsBack by rememberSaveable { mutableLongStateOf(0L) }
     val month = YearMonth.from(today).minusMonths(monthsBack)
-    val locale = Locale.getDefault()
+    val locale = LocalLocale.current.platformLocale
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         ScreenHeader(stringResource(R.string.daily_challenge), onBack)
         Column(
