@@ -1,0 +1,19 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+.DS_Store
+
+# Signing material and credentials never belong in this repository
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+keystore.properties
+credentials*.txt
+credentials*.json
+service-account*.json
+.env
