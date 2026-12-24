@@ -1,0 +1,5 @@
+Welcome to Color Flow!
+• 1000 levels, from 5×5 to 12×12
+• Time Challenge, Move Limit, Locked Cells, One-Way Flow and Color Mix
+• A new Daily Challenge every day
+• Five themes

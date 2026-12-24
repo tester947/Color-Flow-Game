@@ -1,0 +1,217 @@
+name: Android build
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUNDLETOOL_VERSION: 1.18.3
+
+jobs:
+  build:
+    name: Test, build and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version_name: ${{ steps.version.outputs.name }}
+      version_code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+
+      # The code grows with every run and every re-run, so Play never sees the same one twice.
+      - name: Set the version
+        id: version
+        run: |
+          name=$(sed -n 's/^versionName=//p' version.properties)
+          code=$(( GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT ))
+          [[ $name =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Bad versionName '$name'"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+
+      - name: Run all tests and make the store listing
+        run: ./gradlew :core:test :app:testDebugUnitTest
+
+      - name: Lint
+        run: ./gradlew :app:lintRelease
+
+      - name: Load the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_ALIAS: ${{ secrets.KEY_ALIAS }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+        run: |
+          file=$RUNNER_TEMP/upload.jks
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            base64 -d <<<"$KEYSTORE_BASE64" > "$file"
+          elif [ "$IS_FORK" = true ]; then
+            # Forks can't read secrets. A throwaway key still lets every check run.
+            SECRET_PASSWORD=$(openssl rand -hex 16)
+            SECRET_ALIAS=throwaway
+            echo "::add-mask::$SECRET_PASSWORD"
+            export SECRET_PASSWORD
+            keytool -genkeypair -keystore "$file" -storetype PKCS12 -alias throwaway -keyalg RSA \
+              -keysize 2048 -validity 1 -dname CN=throwaway -storepass:env SECRET_PASSWORD
+          else
+            echo "::error::The KEYSTORE_BASE64 secret is not set"
+            exit 1
+          fi
+          {
+            echo "KEYSTORE_FILE=$file"
+            echo "KEYSTORE_PASSWORD=$SECRET_PASSWORD"
+            echo "KEY_PASSWORD=$SECRET_PASSWORD"
+            echo "KEY_ALIAS=$SECRET_ALIAS"
+          } >> "$GITHUB_ENV"
+
+      # Without these repository variables the release build shows Google's test ads.
+      - name: Build the APKs and the AAB
+        env:
+          ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
+          ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID }}
+          ADMOB_INTERSTITIAL_ID: ${{ vars.ADMOB_INTERSTITIAL_ID }}
+          ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
+        run: |
+          [ -n "$ADMOB_APP_ID" ] || echo "::warning::No AdMob IDs are set. This release uses Google's test ads."
+          ./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease
+
+      - name: Verify the APKs and the AAB
+        run: |
+          set -o pipefail
+          export BUNDLETOOL=$RUNNER_TEMP/bundletool.jar
+          curl -fsSL -o "$BUNDLETOOL" "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          scripts/verify_build.sh | tee verify.txt
+
+      - name: Collect the files
+        run: |
+          v=$VERSION_NAME-$VERSION_CODE
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/color-flow-$v-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/color-flow-$v-release.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/color-flow-$v.aab"
+          cp app/build/outputs/mapping/release/mapping.txt "dist/color-flow-$v-mapping.txt"
+          jq -n --arg name "$VERSION_NAME" --argjson code "$VERSION_CODE" --arg commit "$GITHUB_SHA" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{versionName: $name, versionCode: $code, commit: $commit, run: $run}' > dist/version.json
+          (cd dist && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
+          {
+            echo "## Color Flow $VERSION_NAME ($VERSION_CODE)"
+            echo
+            echo "| File | Size |"
+            echo "| --- | --- |"
+            for f in dist/*.apk dist/*.aab; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
+            echo
+            echo '```'
+            cat verify.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debug-apk-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
+          path: dist/*-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-apk-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
+          path: dist/*-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-aab-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
+          path: |
+            dist/*.aab
+            dist/*-mapping.txt
+            dist/version.json
+            dist/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: play-store-listing-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
+          path: app/build/store-listing
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-reports
+          path: |
+            core/build/reports
+            app/build/reports
+
+  device:
+    name: Play on an emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build the device test
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: ./gradlew :app:connectedDebugAndroidTest
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: emulator-results
+          path: app/build/reports/androidTests
+
+  release-start:
+    name: Start the release app
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-apk-${{ needs.build.outputs.version_name }}-${{ needs.build.outputs.version_code }}
+          path: release
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: scripts/smoke_release.sh release/*.apk
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: release-start-results
+          path: emulator

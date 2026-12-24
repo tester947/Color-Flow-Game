@@ -1,0 +1,35 @@
+Connect matching color dots with one continuous flow and fill the whole board. Color Flow is easy to pick up, relaxing to play, and gets clever fast.
+
+HOW TO PLAY
+• Drag from a dot to its match to draw a flow.
+• Flows can't cross.
+• Fill every cell to finish the level.
+• Use fewer moves to earn up to 3 stars.
+
+1000 LEVELS
+Every board has exactly one solution, so you never need to guess. Start on small 5×5 boards and work your way up to 12×12.
+• Beginner: levels 1–100
+• Easy+: levels 101–300
+• Medium: levels 301–600
+• Hard: levels 601–800
+• Expert: levels 801–1000
+
+SPECIAL MODES
+• Time Challenge: beat the clock.
+• Move Limit: make every move count.
+• Locked Cells: connect flows to open the locks.
+• One-Way Flow: follow the arrows.
+• Color Mix: bring two colors together to blend a new one.
+
+DAILY CHALLENGE
+A fresh puzzle every day, with a calendar to fill and a streak to keep.
+
+MADE TO RELAX
+• Five themes: Classic, Neon, Nature, Space and Ocean
+• Hints and undo when you're stuck
+• Works offline
+• Small download
+• Made for phones and tablets
+• Optional letters on dots, to help tell colors apart
+
+Color Flow is free to play and shows ads.
